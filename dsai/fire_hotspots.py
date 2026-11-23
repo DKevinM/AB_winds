@@ -2,7 +2,7 @@
 #
 # NASA FIRMS active-fire check, ported from the sit-rep pipelines'
 # modules/fire/service.py (riders_sitrep, edmonton_folk_fest, etc.) -
-# same VIIRS_SNPP_NRT area-CSV endpoint, same confidence/clustering
+# same FIRMS VIIRS area-CSV endpoint (NOAA-20 + NOAA-21; SNPP dark since 2026-11-03), same confidence/clustering
 # logic, adapted to DSAI's plain lat/lon calling convention instead of
 # a cfg/event dict, and reusing facilities.bearing_and_distance()
 # instead of a second haversine implementation.
@@ -53,7 +53,7 @@ def _bbox_for(lat, lon, radius_km):
 
 
 def check_hotspots(lat, lon, radius_km=150, cluster_km=10, min_confidence=0.30,
-                    source="VIIRS_SNPP_NRT", day_range=1, timeout_seconds=20):
+                    source=("VIIRS_NOAA20_NRT", "VIIRS_NOAA21_NRT", "VIIRS_SNPP_NRT"), day_range=1, timeout_seconds=20):
     """
     Nearby NASA FIRMS active-fire detections, clustered and sorted by
     distance. Returns {"status": "missing"|"error"|"ok", ...}.
@@ -68,15 +68,21 @@ def check_hotspots(lat, lon, radius_km=150, cluster_km=10, min_confidence=0.30,
     if not key:
         return {"status": "missing", "reason": "FIRMS_API_KEY not set in environment"}
 
+    # Suomi NPP stopped sending 2026-11-03 (last detections Nov 2); NOAA-20 and NOAA-21 carry the same VIIRS
+    # sensor. One satellite failing doesn't blank the others; the 10 km clustering below merges repeat detections.
+    sources = [source] if isinstance(source, str) else list(source)
     w, s, e, n = _bbox_for(lat, lon, radius_km)
-    url = f"{FIRMS_BASE_URL}/api/area/csv/{key}/{source}/{w:.4f},{s:.4f},{e:.4f},{n:.4f}/{day_range}"
-
-    try:
-        r = requests.get(url, timeout=timeout_seconds)
-        r.raise_for_status()
-        rows = list(csv.DictReader(io.StringIO(r.text)))
-    except Exception as ex:
-        return {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
+    rows, errs = [], []
+    for src in sources:
+        url = f"{FIRMS_BASE_URL}/api/area/csv/{key}/{src}/{w:.4f},{s:.4f},{e:.4f},{n:.4f}/{day_range}"
+        try:
+            r = requests.get(url, timeout=timeout_seconds)
+            r.raise_for_status()
+            rows += list(csv.DictReader(io.StringIO(r.text)))
+        except Exception as ex:
+            errs.append(f"{src}: {type(ex).__name__}: {ex}")
+    if len(errs) == len(sources):
+        return {"status": "error", "error": "; ".join(errs)}
 
     candidates = []
     for row in rows:
