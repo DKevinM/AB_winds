@@ -63,7 +63,7 @@ window.dataReady = fetch('https://raw.githubusercontent.com/DKevinM/AB_datapull/
       const dt = new Date(original);
       
       e.DisplayDate = dt.toLocaleString("en-CA", {
-        timeZone: "America/Edmonton",
+        timeZone: "Etc/GMT+6",
         hour12: true
       });
 
@@ -121,7 +121,7 @@ const shortformOverride = {
     }
 
     const displayTime = latestTime
-      ? latestTime.toLocaleString("en-CA", { timeZone: "America/Edmonton", hour12: true })
+      ? latestTime.toLocaleString("en-CA", { timeZone: "Etc/GMT+6", hour12: true })
       : "Invalid Date";
 
     const lines = orderedParams

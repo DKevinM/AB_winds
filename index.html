@@ -42,7 +42,7 @@
 
   const SUPABASE_URL = "https://zcunoncbyitfsilrhymv.supabase.co";
   const API_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpjdW5vbmNieWl0ZnNpbHJoeW12Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTE3Mjk3NDYsImV4cCI6MjA2NzMwNTc0Nn0._z_tqm_5UIBkWfMa7HAJrUOA-0t9vOaBVV48-74esWQ";
-  const TZ = "America/Edmonton";
+  const TZ = "Etc/GMT+6";   // Alberta UTC-6 all year since 2026-11-01; old browser tz data still says UTC-7 for America/Edmonton
   const HOUR = 3600e3;
 
   const map = L.map("map", { zoomControl: true }).setView([55, -115], 6);
