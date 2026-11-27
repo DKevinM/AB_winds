@@ -57,6 +57,11 @@ def main(path=None):
         subprocess.run(["curl", "-sL", "--max-time", "1800", "-o", path, BULK_URL], check=True)
     d = pd.read_csv(path, encoding="latin1", low_memory=False)
     d.columns = [c.split(" / ")[0] for c in d.columns]
+    # ECCC changes substance-name capitalization between releases (2025: "Total particulate matter" ->
+    # "Total Particulate Matter", "Volatile Organic Compounds (Total)" -> "(total)"); match case-insensitively.
+    canon = {v.lower(): v for v in SUBSTANCES.values()}
+    s = d["Substance Name (English)"]
+    d["Substance Name (English)"] = s.str.lower().map(canon).fillna(s)
     d = d[d.PROVINCE.isin(PROVINCES) & (d["Group (English)"] == "Releases to Air")
           & d["Substance Name (English)"].isin(SUBSTANCES.values()) & (d.Reporting_Year >= MIN_YEAR)]
     d = d[d.Units.isin(TO_TONNES)]
