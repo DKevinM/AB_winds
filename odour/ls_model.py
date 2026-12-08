@@ -619,6 +619,80 @@ def run_ls_parallel(met, start_lat, start_lon, start_time_utc, hours=5.0, n_part
 
 
 # ---------------------------------------------------------------------------
+# Large runs (2026-12-08): tens of thousands of particles in small batches.
+# Each batch comes back as plain arrays, not lists of tuples (a 50,000-particle
+# 12 h run would otherwise need several GB). Same physics as run_ls.
+# ---------------------------------------------------------------------------
+
+class PointArray:
+    """Read-only stand-in for the cloud_points / touchdowns tuple lists."""
+    COLS = 5
+
+    def __init__(self, parts):
+        self.a = np.concatenate(parts) if parts else np.zeros((0, self.COLS))
+
+    def __len__(self):
+        return self.a.shape[0]
+
+    def __getitem__(self, sl):
+        out = object.__new__(PointArray)
+        out.a = self.a[sl]
+        return out
+
+    def __iter__(self):
+        for i in range(0, len(self), 100000):
+            for r in self.a[i:i + 100000].tolist():
+                yield (dt.datetime.fromtimestamp(r[0], dt.timezone.utc), r[1], r[2], r[3], r[4])
+
+
+def _to_array(points):
+    if not points:
+        return np.zeros((0, PointArray.COLS))
+    return np.array([(p[0].timestamp(), p[1], p[2], p[3], p[4]) for p in points])
+
+
+def _batch_worker(i):
+    r = _par_worker(i)
+    return (r.centerlines, _to_array(r.cloud_points), _to_array(r.touchdowns), r.n_particles, r.deposited, r.exited)
+
+
+def run_ls_batched(met, start_lat, start_lon, start_time_utc, hours=5.0, n_particles=20000,
+                   start_heights_m=(10.0, 40.0, 80.0), direction="backward",
+                   cfg: Optional[LSConfig] = None, workers: Optional[int] = None, batch=2500):
+    """run_ls for large n_particles (per start height), `batch` at a time over `workers` processes.
+    cloud_points and touchdowns are PointArray (iterate / len like the lists)."""
+    import multiprocessing as mp
+    import os as _os
+    cfg = cfg or LSConfig()
+    workers = workers or max(1, min(4, (_os.cpu_count() or 2) - 1))
+    k = max(1, int(math.ceil(n_particles / batch)))
+    base, extra = divmod(int(n_particles), k)
+    chunks = [base + (1 if i < extra else 0) for i in range(k)]
+    _PAR.clear()
+    _PAR.update(met=met, lat=start_lat, lon=start_lon, t=start_time_utc, hours=hours, chunks=chunks,
+                heights=start_heights_m, direction=direction, cfg=cfg, kw={})
+    with mp.get_context("fork").Pool(min(workers, k), maxtasksperchild=2) as pool:
+        parts = pool.map(_batch_worker, range(k), chunksize=1)
+    _PAR.clear()
+    centerlines = []
+    for h in range(len(start_heights_m)):
+        by_t = {}
+        for p, c in zip(parts, chunks):
+            for (t, la, lo, z) in p[0][h]["track"]:
+                by_t.setdefault(t, []).append((c, la, lo, z))
+        track = []
+        for t, v in sorted(by_t.items(), key=lambda kv: kv[0], reverse=(direction != "forward")):
+            v = np.array(v)
+            if v[:, 0].sum() < 0.5 * sum(chunks):      # most batches have already ended their line here
+                continue
+            track.append((t, *(float(np.average(v[:, j], weights=v[:, 0])) for j in (1, 2, 3))))
+        centerlines.append({"z0": float(start_heights_m[h]), "track": track})
+    return LSResult(centerlines, PointArray([p[1] for p in parts]), PointArray([p[2] for p in parts]),
+                    n_particles=sum(p[3] for p in parts), deposited=sum(p[4] for p in parts),
+                    exited=sum(p[5] for p in parts))
+
+
+# ---------------------------------------------------------------------------
 # Footprint (WindTrax touchdown estimator) -> GeoJSON
 # ---------------------------------------------------------------------------
 

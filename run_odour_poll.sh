@@ -10,6 +10,13 @@ set +a
 LOCKFILE="/opt/airquality/locks/ab_winds_git.lock"
 mkdir -p "$(dirname "$LOCKFILE")"
 
+# One run at a time: cron fires every 5 min and a 50,000-particle run can take longer (2026-12-08).
+exec 201>/opt/airquality/locks/ab_winds_odour_run.lock
+if ! flock -n 201; then
+  echo "Odour run still in progress - skipping."
+  exit 0
+fi
+
 (
   flock -w 120 200
   git fetch origin
@@ -38,7 +45,10 @@ export HOURS=$(python3 -c "import json; print(json.load(open('trigger_request.js
 # 2026-10-13: physics-based LS + Gaussian puff model (odour/run_dispersion.py)
 # replaces odour/backtraj_core.py - same inputs and the same three map files,
 # plus footprint maps. Roll back by pointing this line at backtraj_core.py.
-if python3 odour/run_dispersion.py; then
+# 50,000 particles for this page (Kevin, 2026-12-08): N_PARTICLES is per start height, x 3 heights (10/40/80 m).
+export N_PARTICLES=16667
+REQ_ID=$(python3 -c "import json; print(json.load(open('trigger_request.json')).get('request_id',''))")
+if nice -n 10 python3 odour/run_dispersion.py; then
   python3 - <<'PYEOF'
 import json, datetime
 req = json.load(open("trigger_request.json"))
@@ -61,6 +71,14 @@ fi
 (
   flock -w 120 200
 
+  # If someone asked for another run while this one was going, keep their pending request (the next cron
+  # tick runs it) instead of overwriting it, which would also conflict on the rebase below.
+  git fetch origin
+  NEW_ID=$(git show origin/main:trigger_request.json | python3 -c "import json,sys; print(json.load(sys.stdin).get('request_id',''))" || true)
+  if [ -n "$NEW_ID" ] && [ "$NEW_ID" != "$REQ_ID" ]; then
+    echo "Newer request $NEW_ID is waiting - leaving it pending."
+    git checkout -- trigger_request.json
+  fi
   git add odour_data/*.geojson trigger_request.json
   # Conditional: a run that fails before this write step (or an older run)
   # won't have the file, and set -e would otherwise abort this whole block

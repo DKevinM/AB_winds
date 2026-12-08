@@ -7,7 +7,7 @@ by running this script instead:
   env in : LAT, LON, TIME_LOCAL (America/Edmonton) or TIME_UTC, HOURS,
            DIRECTION (backward|forward, default backward),
            HEIGHTS_M (default 10,40,80), OUTDIR (default odour_data),
-           N_PARTICLES (default 300), Z0_M (fallback roughness, default 0.1),
+           N_PARTICLES (per start height, default 300), Z0_M (fallback roughness, default 0.1),
            RADIUS_KM (particle travel limit, default 25; 0 = unlimited),
            STATION_WINDS (1/0, default 1: correct HRDPS toward observed
            station winds), LANDCOVER (1/0, default 1: z0 from ESA WorldCover)
@@ -54,6 +54,8 @@ import uncertainty as unc         # noqa: E402
 
 NPRI_PATH = "/opt/airquality/dsai_data/npri_alberta.geojson"
 RANK_RADIUS_KM = 50.0
+BATCH_ABOVE = 2000          # particles per height; above this use ls.run_ls_batched
+CLOUD_MAX_POINTS = 6500     # batched runs: thin the published cloud to about its old size (committed on every odour run)
 
 
 def _start_time():
@@ -168,8 +170,10 @@ def main():
 
     t0 = time.time()
     cfg = ls.LSConfig(dt_adv=60.0, radius_km=radius_km)
-    res = ls.run_ls(met, lat, lon, start, hours=hours, n_particles=n_particles,
-                    start_heights_m=heights, direction=direction, cfg=cfg)
+    # large runs go in batches over several cores (2026-12-08); small ones are unchanged
+    run = ls.run_ls_batched if n_particles > BATCH_ABOVE else ls.run_ls
+    res = run(met, lat, lon, start, hours=hours, n_particles=n_particles,
+              start_heights_m=heights, direction=direction, cfg=cfg)
     ls_secs = time.time() - t0
 
     def dump(name, obj):
@@ -177,7 +181,9 @@ def main():
             json.dump(obj, f, default=str)
 
     dump("backtraj_centerlines.geojson", bc.centerlines_to_geojson(res.centerlines))
-    dump("backtraj_cloud.geojson", bc.cloud_to_geojson(res.cloud_points, every_n=3))
+    dump("backtraj_cloud.geojson", bc.cloud_to_geojson(
+        res.cloud_points, every_n=3 if n_particles <= BATCH_ABOVE else
+        max(3, math.ceil(len(res.cloud_points) / CLOUD_MAX_POINTS))))
     dump("backtraj_density.geojson", bc.density_grid_to_geojson(res.cloud_points, cell_size_deg=0.01, min_count=2))
 
     sgn = 1.0 if direction == "forward" else -1.0
