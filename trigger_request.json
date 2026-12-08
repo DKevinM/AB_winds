@@ -1,9 +1,10 @@
 {
-  "request_id": "fc66741b-b9e7-48ca-94ed-d4be0985df3a",
-  "lat": 53.5430301,
-  "lon": -113.3064172,
-  "time_local": "2026-12-07T16:00",
-  "hours": 5.0,
-  "requested_at": "2026-12-08T00:48:25.769534+00:00",
+  "request_id": "feb605c0-da58-4f3c-adca-835bb57d906d",
+  "lat": 53.5280643,
+  "lon": -113.6865234,
+  "time_local": "2026-12-10T08:00",
+  "hours": 2.0,
+  "direction": "backward",
+  "requested_at": "2026-12-08T00:56:06.327717+00:00",
   "status": "pending"
 }
