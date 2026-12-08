@@ -58,7 +58,7 @@
     const textColor = getComputedStyle(el).color || "rgb(51,51,51)";
 
     const theta = windSeries.map((w) => w.wd);
-    const r = windSeries.map((w) => w.ws);
+    const r = windSeries.map((w) => w.ws * 3.6);   // series is m/s, shown as km/h
     const opacity = windSeries.map((_, i) => 1 - (i / Math.max(n - 1, 1)) * 0.75);
     const labels = windSeries.map((_, i) => (i === 0 ? "now" : `${i}h ago`));
 
@@ -73,7 +73,7 @@
         line: { color: textColor, width: 0.5 },
       },
       customdata: labels,
-      hovertemplate: "Wind FROM %{theta:.0f}°<br>%{r:.1f} m/s<br>%{customdata}<extra></extra>",
+      hovertemplate: "Wind FROM %{theta:.0f}°<br>%{r:.0f} km/h<br>%{customdata}<extra></extra>",
     };
 
     const layout = {
@@ -101,7 +101,8 @@
           gridcolor: withAlpha(textColor, 0.25),
           linecolor: withAlpha(textColor, 0.5),
           color: textColor,
-          ticksuffix: " m/s",
+          ticksuffix: " km/h",
+          nticks: 4,
         },
       },
     };
@@ -117,7 +118,7 @@
       const span = Math.round((Date.parse(latest.time_utc) - Date.parse(oldest.time_utc)) / 3600000);
       const rel = sel.direction === "forward" ? "after" : "before";
       // three short lines so the panel stays as narrow as the rose:
-      //   Oct 8 18:00 · from 76° at 2.1 m/s
+      //   Oct 8 18:00 · from 76° at 8 km/h
       //   4 h before: 14:00–18:00          (dates kept if it crosses midnight)
       //   solid = newest · station-corrected HRDPS
       const [od, ot] = [oldest.time_local.slice(0, -6), oldest.time_local.slice(-5)];
@@ -126,14 +127,14 @@
       const src = (sel.source || "").includes("station-corrected") ? "station-corrected HRDPS" : "HRDPS";
       document.getElementById(captionId).innerHTML = `
         <div style="line-height:1.4;">
-          <b>${sel.time_local} &middot; from ${Math.round(sel.wd)}° at ${sel.ws.toFixed(1)} m/s</b><br>
+          <b>${sel.time_local} &middot; from ${Math.round(sel.wd)}° at ${(sel.ws * 3.6).toFixed(0)} km/h</b><br>
           ${span} h ${rel}: ${windowTxt}<br>
           <span style="opacity:0.65;">solid = newest &middot; ${src}</span>
         </div>
       `;
     } else {
       document.getElementById(captionId).innerHTML = `
-        <b>Wind FROM ${Math.round(latest.wd)}° at ${latest.ws.toFixed(1)} m/s (now)</b><br>
+        <b>Wind FROM ${Math.round(latest.wd)}° at ${(latest.ws * 3.6).toFixed(0)} km/h (now)</b><br>
         <span style="opacity:0.65;">last ${n}h &middot; newest = solid, oldest = faint</span>
       `;
     }

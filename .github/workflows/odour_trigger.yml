@@ -23,6 +23,11 @@ on:
         required: true
         default: "6"
         type: string
+      direction:
+        description: "backward (where did it come from) or forward (where would it go)"
+        required: false
+        default: "backward"
+        type: string
   repository_dispatch:
     types: [run_odour_model]
 
@@ -39,6 +44,7 @@ jobs:
         LON: ${{ github.event.inputs.lon || github.event.client_payload.lon }}
         TIME_LOCAL: ${{ github.event.inputs.time_local || github.event.client_payload.time_local }}
         HOURS: ${{ github.event.inputs.hours || github.event.client_payload.hours }}
+        DIRECTION: ${{ github.event.inputs.direction || github.event.client_payload.direction }}
       run: |
         python3 - <<'PYEOF'
         import json, os, uuid, datetime
@@ -48,6 +54,7 @@ jobs:
             "lon": float(os.environ["LON"]),
             "time_local": os.environ["TIME_LOCAL"],
             "hours": float(os.environ["HOURS"]),
+            "direction": "forward" if os.environ.get("DIRECTION") == "forward" else "backward",
             "requested_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "status": "pending"
         }

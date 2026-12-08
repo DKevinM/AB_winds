@@ -9,7 +9,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="odour/data.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/4.0.0/plotly.min.js"></script>
-  <script src="js/windrose.js?v=20261013c"></script>
+  <script src="js/windrose.js?v=20261208"></script>
 
   <style>
     body { margin: 0; font-family: Arial; background: #111; color: #eee; }
@@ -25,7 +25,7 @@
     #loc { width: 190px; }
     #locMsg { font-size: 12px; color: #aaa; }
     #locMsg.bad { color: #ff9b8a; }
-    input, button {
+    input, button, select {
       padding: 6px;
       font-size: 14px;
     }
@@ -68,7 +68,12 @@
   <span id="locMsg" role="status"></span>
   <label for="time">Time (Alberta):</label>
   <input id="time" type="datetime-local">
-  <label for="hours">Hours back:</label>
+  <span style="white-space:nowrap"><label for="direction">Direction:</label>
+  <select id="direction">
+    <option value="backward">Backward: where did it come from?</option>
+    <option value="forward">Forward: where would it go?</option>
+  </select></span>
+  <label for="hours" id="hoursLabel">Hours back:</label>
   <input id="hours" type="number" value="4" min="1" max="12">
   <button onclick="runModel()">Run Odour Model</button>
   <span id="status"></span>
@@ -83,6 +88,7 @@
 let selectedPoint = null;
 let trajectoryPoll = null;
 let modelStartTime = null;
+let runDirection = "backward";   // direction of the run being waited for (the selector can change meanwhile)
 
 // MAP SETUP
 const map = L.map('map').setView([53.54, -113.49], 7);
@@ -121,8 +127,8 @@ const overlayMaps = {
   "Trajectory 10m (line)": centerline10Layer,
   "Trajectory 40m (line)": centerline40Layer,
   "Trajectory 80m (line)": centerline80Layer,
-  "Back Trajectory Density": densityLayer,
-  "Likely source area (LS footprint)": footprintLayer
+  "Particle density": densityLayer,
+  "Source area (backward) / plume path (forward)": footprintLayer
 };
 
 L.control.layers(null, overlayMaps, { collapsed: false }).addTo(map);
@@ -369,6 +375,10 @@ document.getElementById("loc").addEventListener("input", () => { locEdited = tru
 document.getElementById("loc").addEventListener("keydown", e => { if (e.key === "Enter") useTypedLocation(true); });
 document.getElementById("locGo").addEventListener("click", () => useTypedLocation(true));
 
+document.getElementById("direction").addEventListener("change", e => {
+  document.getElementById("hoursLabel").textContent = e.target.value === "forward" ? "Hours ahead:" : "Hours back:";
+});
+
 // keep the facilities box below the top bar when the bar wraps onto more lines
 function placeSrcPanel() {
   document.getElementById("srcPanel").style.top = (document.getElementById("panel").offsetHeight + 12) + "px";
@@ -404,13 +414,19 @@ async function checkForNewOutput() {
 // ----------------------------
 async function loadTrajectories() {
 
-  const [centerRes, densityRes, windRes] = await Promise.all([
+  const [centerRes, densityRes, windRes, infoRes] = await Promise.all([
     fetch("odour_data/backtraj_centerlines.geojson?t=" + Date.now()),
     fetch("odour_data/backtraj_density.geojson?t=" + Date.now()),
-    fetch("odour_data/backtraj_windseries.json?t=" + Date.now())
+    fetch("odour_data/backtraj_windseries.json?t=" + Date.now()),
+    fetch("odour_data/model_info.json?t=" + Date.now())
   ]);
 
-  if (!centerRes.ok || !densityRes.ok) return false;
+  if (!centerRes.ok || !densityRes.ok || !infoRes.ok) return false;
+
+  // a forward and a backward run from the same point look alike in the checks below, so match the direction too
+  const info = await infoRes.json();
+  if ((info.direction || "backward") !== runDirection) return false;
+  const forward = runDirection === "forward";
 
   const centerGeo = await centerRes.json();
   const densityGeo = await densityRes.json();
@@ -450,7 +466,7 @@ async function loadTrajectories() {
 
   Object.values(CENTERLINE_LAYERS).forEach(l => l.clearLayers());
   densityLayer.clearLayers();
-  loadFootprint();   // non-fatal, runs alongside
+  if (forward) showPlume(densityGeo, info); else loadFootprint();   // non-fatal, runs alongside
 
   // CENTERLINE, split per start height so each can be switched on/off
   // independently.
@@ -460,7 +476,7 @@ async function loadTrajectories() {
       filter: feature => Math.round(feature.properties?.z0_m) === z0,
       style: { color: colorForHeight(z0), weight: 9, opacity: 0.7 },
       onEachFeature: (feature, layer) => {
-        layer.bindTooltip(`Back trajectory<br>Start height: ${z0} m`, {
+        layer.bindTooltip(`${forward ? "Forward path" : "Back trajectory"}<br>Start height: ${z0} m`, {
           sticky: true
         });
       }
@@ -494,6 +510,29 @@ async function loadTrajectories() {
   }).addTo(densityLayer);
 
   return true;
+}
+
+// ----------------------------
+// FORWARD RUN: WHERE THE AIR WENT (2026-12-08)
+// ----------------------------
+// Drawn from the particle density. The source area and facility list are for backward runs only; their files
+// still hold the last backward run, so they are not read here.
+function showPlume(densityGeo, info) {
+  footprintLayer.clearLayers();
+  const maxD = Math.max(1e-9, ...densityGeo.features.map(f => f.properties?.density_frac ?? 0));
+  L.geoJSON(densityGeo, {
+    style: f => ({ color: "#e8590c", weight: 0, fillColor: "#e8590c",
+                   fillOpacity: 0.75 * Math.sqrt((f.properties?.density_frac ?? 0) / maxD) }),
+    onEachFeature: (f, layer) => layer.bindTooltip(
+      `Plume path<br>${((f.properties?.density_frac ?? 0) * 100).toFixed(1)}% of the particles' time`, { sticky: true })
+  }).addTo(footprintLayer);
+  const fmt = ms => new Date(ms).toLocaleString("en-CA",
+    { timeZone: "Etc/GMT+6", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });   // Alberta, UTC-6
+  const t0 = Date.parse(info.start_utc), panel = document.getElementById("srcPanel");
+  panel.innerHTML = `<b>Where the air would go</b><br>${fmt(t0)} to ${fmt(t0 + info.hours * 3600000)}
+    <div class="note">Darker orange means more of the air passed there. It shows the path from this point, up to
+    ${Number(info.radius_km) || 25} km. It does not show how strong a smell would be, or that anything was released.</div>`;
+  panel.classList.add("active");
 }
 
 // ----------------------------
@@ -550,6 +589,17 @@ function startPolling() {
 
   trajectoryPoll = setInterval(async () => {
 
+    // did the server refuse or fail this run? (e.g. a forward run past the end of the forecast)
+    try {
+      const req = await (await fetch("trigger_request.json?t=" + Date.now())).json();
+      if (req.status === "failed" && Date.parse(req.failed_at) > modelStartTime && selectedPoint &&
+          Math.hypot(req.lat - selectedPoint.lat, req.lon - selectedPoint.lng) < 0.01) {
+        clearInterval(trajectoryPoll);
+        document.getElementById("status").innerText = "Run not completed. " + (req.error || "The model run failed.");
+        return;
+      }
+    } catch (err) { /* keep waiting */ }
+
     const ready = await checkForNewOutput();
 
     if (ready) {
@@ -591,6 +641,7 @@ async function runModel() {
   }
 
   modelStartTime = Date.now();
+  runDirection = document.getElementById("direction").value;
 
   document.getElementById("status").innerText =
     "Triggering Python model...";
@@ -605,7 +656,8 @@ const res = await fetch(
       lon: selectedPoint.lng,
       time_local: time,
       timezone: "America/Edmonton",
-      hours: Number(hours)
+      hours: Number(hours),
+      direction: runDirection
     })
   }
 );

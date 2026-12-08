@@ -48,7 +48,11 @@ export HOURS=$(python3 -c "import json; print(json.load(open('trigger_request.js
 # 50,000 particles for this page (Kevin, 2026-12-08): N_PARTICLES is per start height, x 3 heights (10/40/80 m).
 export N_PARTICLES=16667
 REQ_ID=$(python3 -c "import json; print(json.load(open('trigger_request.json')).get('request_id',''))")
-if nice -n 10 python3 odour/run_dispersion.py; then
+export DIRECTION=$(python3 -c "import json; print('forward' if json.load(open('trigger_request.json')).get('direction') == 'forward' else 'backward')")
+# The whole run must sit inside the winds we have (past the last forecast hour the model would silently reuse the
+# last wind). RUN_ERROR is shown on the page.
+RUN_ERROR=$(python3 odour/check_window.py) || true
+if [ -z "$RUN_ERROR" ] && nice -n 10 python3 odour/run_dispersion.py; then
   python3 - <<'PYEOF'
 import json, datetime
 req = json.load(open("trigger_request.json"))
@@ -58,10 +62,11 @@ json.dump(req, open("trigger_request.json", "w"), indent=2)
 PYEOF
   echo "Model run complete."
 else
-  python3 - <<'PYEOF'
-import json, datetime
+  RUN_ERROR="$RUN_ERROR" python3 - <<'PYEOF'
+import json, datetime, os
 req = json.load(open("trigger_request.json"))
 req["status"] = "failed"
+req["error"] = os.environ.get("RUN_ERROR") or "The model run failed on the server."
 req["failed_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
 json.dump(req, open("trigger_request.json", "w"), indent=2)
 PYEOF
