@@ -633,7 +633,8 @@ async function runModel() {
 
   const time = document.getElementById("time").value;
   console.log("Local Alberta time sent to model:", time);
-  const hours = document.getElementById("hours").value;
+  const hours = Math.min(12, Math.max(1, Math.abs(Number(document.getElementById("hours").value)) || 4));
+  document.getElementById("hours").value = hours;
 
   if (!time) {
     alert("Enter a local time");
@@ -656,7 +657,7 @@ const res = await fetch(
       lon: selectedPoint.lng,
       time_local: time,
       timezone: "America/Edmonton",
-      hours: Number(hours),
+      hours: runDirection === "forward" ? -hours : hours,   // the worker drops "direction"; negative hours = forward
       direction: runDirection
     })
   }

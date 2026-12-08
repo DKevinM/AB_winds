@@ -48,13 +48,16 @@ jobs:
       run: |
         python3 - <<'PYEOF'
         import json, os, uuid, datetime
+        # The page's Cloudflare worker passes on only lat/lon/time_local/hours, so the page sends a
+        # forward run as negative hours (2026-12-08).
+        hours = float(os.environ["HOURS"])
         req = {
             "request_id": str(uuid.uuid4()),
             "lat": float(os.environ["LAT"]),
             "lon": float(os.environ["LON"]),
             "time_local": os.environ["TIME_LOCAL"],
-            "hours": float(os.environ["HOURS"]),
-            "direction": "forward" if os.environ.get("DIRECTION") == "forward" else "backward",
+            "hours": abs(hours),
+            "direction": "forward" if hours < 0 or os.environ.get("DIRECTION") == "forward" else "backward",
             "requested_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "status": "pending"
         }
